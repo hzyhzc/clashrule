@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JT影院 去广告
 // @namespace    https://github.com/hzyhzc/clashrule
-// @version      1.0.0
+// @version      1.0.1
 // @description  移除 jtmovies.com 的通栏横幅与信息流插入广告卡片
 // @author       hzyhzc
 // @match        https://www.jtmovies.com/*
@@ -22,23 +22,24 @@
 
   // 先注入 CSS，广告一出现就隐藏，减少闪烁
   var style = document.createElement("style");
+  // 注意：不要用 CSS 隐藏 complementary 容器，播放器可能被包在里面；
+  // 容器交给 clean() 在确认不含播放器后再移除
   style.textContent =
-    AD_LINK +
-    "," +
-    AD_IMG +
-    ',[role="complementary"][aria-label="广告"],a[aria-label="广告"]' +
-    "{display:none!important}";
+    AD_LINK + "," + AD_IMG + ',a[aria-label="广告"]' + "{display:none!important}";
   (document.head || document.documentElement).appendChild(style);
 
-  // 向上爬到「不含正常影视链接的最高层容器」整块移除，不越过 body/main
+  // 向上爬到「不含正常影视链接/播放器的最高层容器」整块移除，不越过 body/main。
+  // 播放页的广告可能与播放器同容器，凡是含 <video> 的一律不删（v1.0.0 误删播放器）。
   var kill = function (e) {
+    if (e.querySelector && e.querySelector("video")) return;
     var el = e;
     for (var i = 0; i < 8; i++) {
       var p = el.parentElement;
       if (!p || p === document.body || p.tagName === "MAIN") break;
-      if (p.querySelector('a[href*="/video/"]')) break;
+      if (p.querySelector('a[href*="/video/"],video')) break;
       el = p;
     }
+    if (el.querySelector && el.querySelector("video")) return;
     if (el !== document.body && el.tagName !== "MAIN") el.remove();
   };
 
@@ -54,7 +55,7 @@
         '[role="complementary"],[aria-label="广告"],[aria-label*="广告内容"]'
       )
       .forEach(function (e) {
-        if (e.querySelector('a[href*="/video/"]')) return;
+        if (e.querySelector('a[href*="/video/"],video')) return;
         var label = e.getAttribute("aria-label") || "";
         if (
           label.indexOf("广告") >= 0 ||
