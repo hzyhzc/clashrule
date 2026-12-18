@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Bili影院 去广告
 // @namespace    https://github.com/hzyhzc/clashrule
-// @version      1.0.1
-// @description  移除 bili-fun.com / bili-fun.club 的全屏弹窗、底部悬浮横幅、信息流伪装卡片与通栏条幅广告
+// @version      1.1.0
+// @description  移除 bili-fun.com / bili-fun.club 的全屏弹窗、底部悬浮横幅、信息流伪装卡片、通栏条幅，以及详情/播放页的图片横幅与 in-stream 视频广告条
 // @author       hzyhzc
 // @match        https://www.bili-fun.com/*
 // @match        https://bili-fun.com/*
@@ -15,12 +15,20 @@
 (function () {
   "use strict";
 
-  // 广告特征（2026-12-18 实测）：联盟跳转 magsrv.com / pemsrv.com（/click.php），
-  // 素材图 *.bkcdn.net，弹窗 role=dialog 且名称为「广告」，带「关闭广告」按钮；
-  // 通栏条幅 href 为空、靠 JS 跳转，只能按文案兜底。正常视频链接均为 /video/ 开头。
+  // 广告特征（2026-12-18 实测）：
+  // 首页：联盟跳转 magsrv.com / pemsrv.com（/click.php），素材图 *.bkcdn.net，
+  //   弹窗 role=dialog 且名称为「广告」，带「关闭广告」按钮；
+  //   通栏条幅 href 为空、靠 JS 跳转，只能按文案兜底。
+  // 详情页即播放页（/video/<id>，无独立 /watch/ 页）：播放器下方、简介下方、
+  //   相关推荐上方各一张 bkcdn 图片横幅（无 href，alt 恒为 "Image"）；
+  //   相关推荐里混一张 magsrv 伪装卡；滚动时顶部吸附一条 in-stream 视频广告条，
+  //   带英文 "VIEW MORE" 按钮与 "Close" 关闭元素（广告主域名会轮换，不写死）。
+  // 正常视频链接均为 /video/ 开头，正常封面图在 img.omutf.com。
   var AD_LINK =
     'a[href*="magsrv.com"],a[href*="pemsrv.com"],a[href*="/click.php"]';
   var AD_IMG = 'img[src*="bkcdn.net"]';
+  var AD_IFRAME =
+    'iframe[src*="magsrv.com"],iframe[src*="pemsrv.com"],iframe[src*="bkcdn.net"]';
   // 条幅/伪装卡文案兜底（广告主可能轮换，按需增删）
   var AD_TEXT = ["黄果", "原创成人短剧", "成人短剧，每日更新"];
 
@@ -30,19 +38,36 @@
     AD_LINK +
     "," +
     AD_IMG +
+    "," +
+    AD_IFRAME +
     ',[role="dialog"][aria-label="广告"]{display:none!important}';
   (document.head || document.documentElement).appendChild(style);
 
-  // 向上爬到「不含正常视频链接的最高层容器」整块移除，不越过 body/main
+  // 向上爬到「不含正常内容的最高层容器」整块移除，不越过 body/main。
+  // 正常内容标记：/video/ 链接、播放器 video、标题 h1、正常封面图 omutf.com。
+  var NORMAL =
+    'a[href*="/video/"],video,h1,img[src*="omutf.com"]';
   var kill = function (e) {
     var el = e;
     for (var i = 0; i < 8; i++) {
       var p = el.parentElement;
       if (!p || p === document.body || p.tagName === "MAIN") break;
-      if (p.querySelector('a[href*="/video/"]')) break;
+      if (p.querySelector(NORMAL)) break;
       el = p;
     }
     if (el !== document.body && el.tagName !== "MAIN") el.remove();
+  };
+
+  // 找自身文本恰为某文案的叶子元素（in-stream 广告条的 VIEW MORE / Close）
+  var leafByText = function (text) {
+    var out = [];
+    document
+      .querySelectorAll("a,button,span,div,p,small,em,i,b,strong,label")
+      .forEach(function (e) {
+        if (e.textContent.trim() === text && !e.querySelector("a,button"))
+          out.push(e);
+      });
+    return out;
   };
 
   var clean = function () {
@@ -62,8 +87,20 @@
       }
     });
 
-    // 联盟跳转链接 / 广告素材图（信息流伪装卡、底部悬浮、弹窗内图）
-    document.querySelectorAll(AD_LINK + "," + AD_IMG).forEach(kill);
+    // 联盟跳转链接 / 广告素材图 / 广告 iframe
+    // （信息流与相关推荐伪装卡、底部悬浮、弹窗内图、详情页三处图片横幅）
+    document
+      .querySelectorAll(AD_LINK + "," + AD_IMG + "," + AD_IFRAME)
+      .forEach(kill);
+
+    // in-stream 视频广告条（详情页滚动时顶部吸附）：以 "VIEW MORE" 为锚，
+    // 连同同条的英文 "Close" 一起整块移除；广告主域名会轮换，故不写死域名。
+    // 单独的 Close 太泛，只在同页存在 VIEW MORE 时才处理。
+    var viewMore = leafByText("VIEW MORE");
+    if (viewMore.length) {
+      viewMore.forEach(kill);
+      leafByText("Close").forEach(kill);
+    }
 
     // 「关闭广告」按钮所在的悬浮容器（按钮与广告链接同级时靠它定位）
     document
@@ -95,6 +132,18 @@
       if (document.documentElement.style.overflow === "hidden")
         document.documentElement.style.overflow = "";
     }
+  };
+
+  // 点击触发的弹窗兜底：只拦截跳往已知广告联盟域名的 window.open，
+  // 站内正常跳转不受影响。（播放按钮点击行为未实测，故不删按钮本身。）
+  var rawOpen = window.open;
+  window.open = function (url) {
+    if (
+      typeof url === "string" &&
+      /magsrv\.com|pemsrv\.com|bkcdn\.net|\/click\.php/.test(url)
+    )
+      return null;
+    return rawOpen.apply(window, arguments);
   };
 
   clean();
