@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwittHub 去广告
 // @namespace    https://github.com/hzyhzc/clashrule
-// @version      1.1.0
+// @version      1.2.0
 // @description  移除 twitthub.com 信息流伪装广告卡、详情页广告位、播放/暂停广告遮罩，并拦截点击弹出的广告新标签页（popunder）
 // @author       hzyhzc
 // @match        https://www.twitthub.com/*
@@ -13,38 +13,106 @@
 (function () {
   "use strict";
 
-  // ---- 1. 拦截 popunder：全页点击劫持 window.open 跳广告联盟 ----
-  // 实测点击任意位置都可能经 trcdom.pro 等跳转到广告落地页。
-  // 只放行本站与 x.com/twitter.com（作者/原帖），其余 window.open 一律吞掉。
+  // ---- 1. 拦截 popunder：全页点击劫持跳广告联盟 ----
+  // 实测点击任意位置都可能弹新标签页，落地 URL 形如
+  // s.pemsrv.com/v1/link.php?idzone=5987160...（也见过 trcdom.pro 跳转）。
+  // 它不一定走 window.open，也可能动态创建 <a target=_blank> 并 click()，
+  // 或用表单提交，所以三条路都堵：window.open、锚点 click、表单 submit，
+  // 外加捕获阶段拦截指向广告域名的真实点击。
+  var AD_HOSTS = [
+    "pemsrv.com",
+    "magsrv.com",
+    "trcdom.pro",
+    "marzaent.com",
+    "bkcdn.net",
+    "exoclick.com",
+    "exosrv.com",
+  ];
+  var isAdUrl = function (url) {
+    try {
+      var host = new URL(url, location.href).hostname;
+      return AD_HOSTS.some(function (h) {
+        return host === h || host.endsWith("." + h);
+      });
+    } catch (e) {
+      return false;
+    }
+  };
+  var isAllowedUrl = function (url) {
+    try {
+      var host = new URL(url, location.href).hostname;
+      return (
+        host === location.hostname ||
+        host === "x.com" ||
+        host === "twitter.com" ||
+        host.endsWith(".x.com") ||
+        host.endsWith(".twitter.com")
+      );
+    } catch (e) {
+      return false;
+    }
+  };
+
+  // 1a. window.open：只放行本站与 x.com/twitter.com，其余吞掉
   var rawOpen = window.open;
   window.open = function (url) {
-    try {
-      if (url) {
-        var u = new URL(url, location.href);
-        var host = u.hostname;
-        if (
-          host === location.hostname ||
-          host === "x.com" ||
-          host === "twitter.com" ||
-          host.endsWith(".x.com") ||
-          host.endsWith(".twitter.com")
-        ) {
-          return rawOpen.apply(window, arguments);
-        }
-        // 广告弹窗：返回一个假窗口对象，避免站点脚本因 null 报错或重试
-        return {
-          closed: false,
-          close: function () {},
-          focus: function () {},
-          blur: function () {},
-          postMessage: function () {},
-          location: { href: "about:blank" },
-          document: { write: function () {}, close: function () {} },
-        };
-      }
-    } catch (e) {}
+    if (url && !isAllowedUrl(url)) {
+      // 广告弹窗：返回假窗口对象，避免站点脚本因 null 报错或重试
+      return {
+        closed: false,
+        close: function () {},
+        focus: function () {},
+        blur: function () {},
+        postMessage: function () {},
+        location: { href: "about:blank" },
+        document: { write: function () {}, close: function () {} },
+      };
+    }
     return rawOpen.apply(window, arguments);
   };
+
+  // 1b. 程序化锚点点击：动态创建 <a> 再 click() 是 popunder 常见手法
+  var rawAnchorClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.href && isAdUrl(this.href)) return;
+    return rawAnchorClick.apply(this, arguments);
+  };
+
+  // 1c. 表单提交到广告域名
+  var rawFormSubmit = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () {
+    if (this.action && isAdUrl(this.action)) return;
+    return rawFormSubmit.apply(this, arguments);
+  };
+  document.addEventListener(
+    "submit",
+    function (e) {
+      var f = e.target;
+      if (f && f.action && isAdUrl(f.action)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+
+  // 1d. 真实点击捕获：点到指向广告域名的链接（含透明覆盖层里的链接）直接拦下
+  document.addEventListener(
+    "click",
+    function (e) {
+      var path = e.composedPath ? e.composedPath() : [e.target];
+      for (var i = 0; i < path.length; i++) {
+        var n = path[i];
+        if (n && n.tagName === "A" && n.href && isAdUrl(n.href)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+    },
+    true
+  );
 
   // ---- 2. 广告容器清理 ----
   // 首页信息流卡：role=complementary、名称「Advertisement」；
@@ -57,7 +125,12 @@
     '[role="complementary"][aria-label="广告"],' +
     'aside[aria-label*="Advertisement"],aside[aria-label="广告"]';
   var AD_FRAME = 'iframe[title="Advertisement"],iframe[title="广告"]';
-  var AD_LINK = 'a[href*="marzaent.com"],a[href*="magsrv.com"],a[href*="pemsrv.com"]';
+  var AD_LINK =
+    'a[href*="marzaent.com"],a[href*="magsrv.com"],a[href*="pemsrv.com"],a[href*="trcdom.pro"]';
+  var AD_NODE =
+    'script[src*="pemsrv.com"],script[src*="magsrv.com"],' +
+    'script[src*="trcdom.pro"],iframe[src*="pemsrv.com"],' +
+    'iframe[src*="magsrv.com"],iframe[src*="trcdom.pro"]';
   var AD_IMG = 'img[src*="bkcdn.net"]';
   // 文案兜底（广告主可能轮换，按需增删）
   var AD_TEXT = ["黄果", "原创成人短剧", "RedhandsTube"];
@@ -93,6 +166,11 @@
 
     // 广告链接/素材图兜底
     document.querySelectorAll(AD_LINK + "," + AD_IMG).forEach(kill);
+
+    // popunder 脚本/iframe 节点直接移除（已加载的靠上面的点击拦截兜底）
+    document.querySelectorAll(AD_NODE).forEach(function (e) {
+      e.remove();
+    });
 
     // 文案兜底：complementary 容器命中广告词且不含正常视频链接
     document
