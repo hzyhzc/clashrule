@@ -1,10 +1,13 @@
 // ==UserScript==
 // @name         CosersLove 去广告
 // @namespace    https://github.com/hzyhzc/clashrule
-// @version      1.0.0
-// @description  移除 coserslove.com 的游戏推广卡、信息流原生广告与页尾横幅广告（含空白占位）
+// @version      1.0.1
+// @description  移除 coserslove.com / coserslove.xyz 的游戏推广卡、信息流原生广告与页尾横幅广告（含空白占位）
 // @author       hzyhzc
 // @match        https://coserslove.com/*
+// @match        https://www.coserslove.com/*
+// @match        https://coserslove.xyz/*
+// @match        https://www.coserslove.xyz/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -29,7 +32,7 @@
       if (!p || p === document.body || p.tagName === "MAIN") break;
       if (
         p.querySelector(
-          'a[href*="/album/"],img[src*="img.coserslove.com/pic/"]'
+          'a[href*="/album/"],img[src*="/pic/"]'
         )
       )
         break;
