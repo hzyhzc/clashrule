@@ -1,0 +1,25 @@
+#!name=CosersLove 去广告
+#!desc=拦截 coserslove.com 信息流中的游戏推广卡（use.gameossip.com 落地页 + img.coserslove.com/features/jsgame/ 素材图）、信息流原生广告与页尾 animeapp.org 横幅，并隐藏广告占位。需要开启 MitM 并信任证书。脚本与 Surge 版共用同一份 v5（在线链接）。
+#!author=hzyhzc
+#!homepage=https://github.com/hzyhzc/clashrule
+
+[Rule]
+# 推广落地页域名（实测：use.gameossip.com/go/jsgame/<代码>）
+DOMAIN,use.gameossip.com,REJECT
+# 推广素材图路径（实测窄模式，不要扩大到整个 img.coserslove.com）
+URL-REGEX,^https://img\.coserslove\.com/features/jsgame/,REJECT
+# 页尾横幅广告 iframe（animeapp.org 分发 ExoClick，实测 src 含 ag_custom_src_net=exo）
+DOMAIN-SUFFIX,animeapp.org,REJECT
+
+[Rewrite]
+# 素材图直接拒绝加载（返回 1x1 图，避免空白格）
+^https:\/\/img\.coserslove\.com\/features\/jsgame\/ reject-img
+# 万一点了残留卡片，也拦住跳转
+^https:\/\/use\.gameossip\.com\/go\/ reject
+
+[Script]
+# 脚本注入 CSS + DOM 清理，移除推广卡与「广告」位占位（与 Surge 版共用 v5 脚本）
+http-response ^https:\/\/coserslove\.com\/ script-path=https://raw.githubusercontent.com/hzyhzc/clashrule/main/script/CosersLove%20adblock.js,requires-body=true,timeout=10,tag=CosersLove去广告
+
+[MitM]
+hostname = coserslove.com, img.coserslove.com, use.gameossip.com

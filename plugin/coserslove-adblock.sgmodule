@@ -1,0 +1,24 @@
+#!name=CosersLove 去广告
+#!desc=拦截 coserslove.com 信息流中的游戏推广卡（use.gameossip.com 落地页 + img.coserslove.com/features/jsgame/ 素材图），并隐藏推广卡片占位。需要开启 MITM 并信任证书。
+
+[Rule]
+# 推广落地页域名（实测：use.gameossip.com/go/jsgame/<代码>）
+DOMAIN,use.gameossip.com,REJECT
+# 推广素材图路径（实测窄模式，不要扩大到整个 img.coserslove.com）
+URL-REGEX,^https://img\.coserslove\.com/features/jsgame/,REJECT
+# 页尾横幅广告 iframe（animeapp.org 分发 ExoClick，实测 src 含 ag_custom_src_net=exo）
+DOMAIN-SUFFIX,animeapp.org,REJECT
+
+[URL Rewrite]
+# 素材图直接拒绝加载
+^https://img\.coserslove\.com/features/jsgame/ _ reject
+# 万一点了残留卡片，也拦住跳转
+^https://use\.gameossip\.com/go/ _ reject
+
+[Script]
+# 用脚本注入 CSS + DOM 清理（Body Rewrite 在 iOS 上响应体超 1MB 会被跳过，脚本可设 max-size=-1 不限大小）
+# 脚本为在线链接（GitHub raw）
+coserslove-adblock = type=http-response,pattern=^https://coserslove\.com/,requires-body=true,max-size=-1,script-path=https://raw.githubusercontent.com/hzyhzc/clashrule/main/script/CosersLove%20adblock.js,script-update-interval=86400
+
+[MITM]
+hostname = %APPEND% coserslove.com, img.coserslove.com, use.gameossip.com
