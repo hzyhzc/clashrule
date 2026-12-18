@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         TwittHub 去广告
 // @namespace    https://github.com/hzyhzc/clashrule
-// @version      1.2.0
+// @version      1.4.0
 // @description  移除 twitthub.com 信息流伪装广告卡、详情页广告位、播放/暂停广告遮罩，并拦截点击弹出的广告新标签页（popunder）
 // @author       hzyhzc
 // @match        https://www.twitthub.com/*
 // @match        https://twitthub.com/*
 // @run-at       document-start
 // @grant        none
+// @inject-into  page
 // ==/UserScript==
 
 (function () {
@@ -113,6 +114,116 @@
     },
     true
   );
+
+  // 1e. 页面上下文注入：有些脚本管理器把油猴脚本跑在隔离环境，
+  // 上面的 window.open 等改写只作用于隔离环境、页面脚本不受影响，
+  // 这正是 v1.2 仍弹的原因之一。把拦截器以 <script> 注入页面本身，
+  // 并额外堵两条路：广告脚本注册的点击监听（按调用栈识别来源）、
+  // 广告 script/iframe/链接节点的插入。
+  var pageBlocker = function () {
+    var AD = [
+      "pemsrv.com",
+      "magsrv.com",
+      "trcdom.pro",
+      "marzaent.com",
+      "exoclick.com",
+      "exosrv.com",
+    ];
+    var isAd = function (url) {
+      try {
+        var host = new URL(url, location.href).hostname;
+        return AD.some(function (h) {
+          return host === h || host.endsWith("." + h);
+        });
+      } catch (e) {
+        return false;
+      }
+    };
+    var allowed = function (url) {
+      try {
+        var host = new URL(url, location.href).hostname;
+        return (
+          host === location.hostname ||
+          host === "x.com" ||
+          host === "twitter.com" ||
+          host.endsWith(".x.com") ||
+          host.endsWith(".twitter.com")
+        );
+      } catch (e) {
+        return false;
+      }
+    };
+    var rawOpen = window.open;
+    window.open = function (url) {
+      if (url && !allowed(url)) {
+        return {
+          closed: false,
+          close: function () {},
+          focus: function () {},
+          blur: function () {},
+          postMessage: function () {},
+          location: { href: "about:blank" },
+          document: { write: function () {}, close: function () {} },
+        };
+      }
+      return rawOpen.apply(window, arguments);
+    };
+    var rawAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.href && isAd(this.href)) return;
+      return rawAnchorClick.apply(this, arguments);
+    };
+    var rawSubmit = HTMLFormElement.prototype.submit;
+    HTMLFormElement.prototype.submit = function () {
+      if (this.action && isAd(this.action)) return;
+      return rawSubmit.apply(this, arguments);
+    };
+    // 广告脚本给 document/window 注册的点击类监听直接丢弃（按调用栈识别）
+    var rawAdd = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type) {
+      if (
+        type === "click" ||
+        type === "mousedown" ||
+        type === "mouseup" ||
+        type === "pointerdown" ||
+        type === "pointerup" ||
+        type === "touchstart" ||
+        type === "touchend"
+      ) {
+        var stack = "";
+        try {
+          stack = new Error().stack || "";
+        } catch (e) {}
+        for (var i = 0; i < AD.length; i++) {
+          if (stack.indexOf(AD[i]) >= 0) return;
+        }
+      }
+      return rawAdd.apply(this, arguments);
+    };
+    // 阻止广告 script/iframe 节点插入页面
+    var blockNode = function (node) {
+      if (!node || node.nodeType !== 1) return false;
+      var src = node.src || node.href || "";
+      return (
+        (node.tagName === "SCRIPT" || node.tagName === "IFRAME") &&
+        src &&
+        isAd(src)
+      );
+    };
+    ["appendChild", "insertBefore", "replaceChild"].forEach(function (m) {
+      var raw = Node.prototype[m];
+      Node.prototype[m] = function (node) {
+        if (blockNode(node)) return node;
+        return raw.apply(this, arguments);
+      };
+    });
+  };
+  try {
+    var injected = document.createElement("script");
+    injected.textContent = "(" + pageBlocker.toString() + ")()";
+    (document.head || document.documentElement).appendChild(injected);
+    injected.remove();
+  } catch (e) {}
 
   // ---- 2. 广告容器清理 ----
   // 首页信息流卡：role=complementary、名称「Advertisement」；
