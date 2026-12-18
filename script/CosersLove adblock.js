@@ -1,6 +1,6 @@
-// CosersLove 去广告 v2：注入 CSS + DOM 清理，移除推广卡片（含空白格）
-// 修正 v1 的 bug：属性选择器值含 "." 必须加引号，否则整条选择器非法、
-// CSS 规则被丢弃且 querySelectorAll 抛错，清理完全不执行。
+// CosersLove 去广告 v3：注入 CSS + DOM 清理，移除推广卡片（含空白格）
+// v3 改进：不再依赖 aria-label 是否存在。实测推广卡容器是 role=complementary
+// 且与图集卡同级；清理时从推广链接向上爬到「不含正常图集/照片的最高层容器」整卡移除。
 const headers = Object.assign({}, $response.headers || {});
 const contentType =
   headers["Content-Type"] || headers["content-type"] || "";
@@ -9,7 +9,7 @@ let body = $response.body;
 if (!body || (contentType && !contentType.toLowerCase().includes("text/html"))) {
   $done({});
 } else {
-  // 去掉 CSP，否则注入的内联 <style>/<script> 可能被浏览器拦截
+  // 去掉 CSP 头，否则注入的内联 <style>/<script> 可能被浏览器拦截
   for (const k of Object.keys(headers)) {
     const lk = k.toLowerCase();
     if (
@@ -19,24 +19,42 @@ if (!body || (contentType && !contentType.toLowerCase().includes("text/html"))) 
       delete headers[k];
     }
   }
+  // 去掉 CSP meta 标签（同理）
+  body = body.replace(
+    /<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi,
+    ""
+  );
 
   const css =
-    '<style>[aria-label*="推广内容"],' +
-    'a[href*="use.gameossip.com"],' +
-    'img[src*="/features/jsgame/"]{display:none!important}</style>';
+    "<style>" +
+    '[role="complementary"]:has(a[href*="use.gameossip.com"]),' +
+    '[aria-label*="推广内容"]{display:none!important}' +
+    "</style>";
 
   const cleaner =
     "<script>(function(){" +
-    "var sel='[aria-label*=\"推广内容\"],a[href*=\"use.gameossip.com\"]," +
-    "img[src*=\"/features/jsgame/\"]';" +
-    "var f=function(){document.querySelectorAll(sel).forEach(function(e){" +
-    "var box=e.closest?e.closest('[aria-label*=\"推广内容\"]'):null;" +
-    "(box||e).remove()})};" +
+    "var f=function(){" +
+    "document.querySelectorAll('a[href*=\"use.gameossip.com\"]," +
+    "img[src*=\"/features/jsgame/\"]').forEach(function(e){" +
+    "var el=e;" +
+    "for(var i=0;i<6;i++){" +
+    "var p=el.parentElement;" +
+    "if(!p||p===document.body)break;" +
+    "if(p.querySelector('a[href*=\"/album/\"]," +
+    "img[src*=\"img.coserslove.com/pic/\"]'))break;" +
+    "el=p;" +
+    "if(el.getAttribute&&el.getAttribute('role')==='complementary')break;" +
+    "}" +
+    "el.remove()});" +
+    "document.querySelectorAll('[role=\"complementary\"]').forEach(function(e){" +
+    "if(!e.querySelector('a[href*=\"/album/\"]')&&" +
+    "e.textContent.indexOf('推广')>=0)e.remove()});" +
+    "};" +
     "f();new MutationObserver(f).observe(document.documentElement," +
     "{childList:true,subtree:true})})()</" +
     "script>";
 
-  if (!body.includes("use.gameossip.com\"]")) {
+  if (!body.includes('role="complementary"]:has')) {
     if (/<\/head>/i.test(body)) {
       body = body.replace(/<\/head>/i, css + "</head>");
     } else {
