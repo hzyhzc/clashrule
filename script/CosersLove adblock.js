@@ -1,6 +1,7 @@
-// CosersLove 去广告 v3：注入 CSS + DOM 清理，移除推广卡片（含空白格）
+// CosersLove 去广告 v4：注入 CSS + DOM 清理，移除推广卡片（含空白格）
 // v3 改进：不再依赖 aria-label 是否存在。实测推广卡容器是 role=complementary
 // 且与图集卡同级；清理时从推广链接向上爬到「不含正常图集/照片的最高层容器」整卡移除。
+// v4 改进：连同只剩「广告」角标的空白广告位一起移除（按角标文本定位后同样向上爬）。
 const headers = Object.assign({}, $response.headers || {});
 const contentType =
   headers["Content-Type"] || headers["content-type"] || "";
@@ -33,9 +34,7 @@ if (!body || (contentType && !contentType.toLowerCase().includes("text/html"))) 
 
   const cleaner =
     "<script>(function(){" +
-    "var f=function(){" +
-    "document.querySelectorAll('a[href*=\"use.gameossip.com\"]," +
-    "img[src*=\"/features/jsgame/\"]').forEach(function(e){" +
+    "var kill=function(e){" +
     "var el=e;" +
     "for(var i=0;i<6;i++){" +
     "var p=el.parentElement;" +
@@ -45,10 +44,17 @@ if (!body || (contentType && !contentType.toLowerCase().includes("text/html"))) 
     "el=p;" +
     "if(el.getAttribute&&el.getAttribute('role')==='complementary')break;" +
     "}" +
-    "el.remove()});" +
+    "el.remove()};" +
+    "var f=function(){" +
+    "document.querySelectorAll('a[href*=\"use.gameossip.com\"]," +
+    "img[src*=\"/features/jsgame/\"]').forEach(kill);" +
     "document.querySelectorAll('[role=\"complementary\"]').forEach(function(e){" +
     "if(!e.querySelector('a[href*=\"/album/\"]')&&" +
-    "e.textContent.indexOf('推广')>=0)e.remove()});" +
+    "(e.textContent.indexOf('推广')>=0||" +
+    "e.textContent.indexOf('广告')>=0))e.remove()});" +
+    "document.querySelectorAll('span,div').forEach(function(e){" +
+    "if(e.children.length===0&&" +
+    "(e.textContent.trim()==='广告'||e.textContent.trim()==='推广'))kill(e)});" +
     "};" +
     "f();new MutationObserver(f).observe(document.documentElement," +
     "{childList:true,subtree:true})})()</" +
