@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CosersLove 去广告
 // @namespace    https://github.com/hzyhzc/clashrule
-// @version      1.8.0
+// @version      1.1.0
 // @description  移除 coserslove.com / coserslove.xyz 的游戏推广卡、信息流原生广告与页尾横幅广告（含空白占位），并拦截点击弹出的广告新窗口（popunder）
 // @author       hzyhzc
 // @match        https://coserslove.com/*
@@ -98,20 +98,18 @@
     '[role="complementary"]:has(a[href*="use.gameossip.com"]),' +
     '[aria-label*="推广内容"],' +
     '[aria-label="广告"],' +
-    'iframe[src*="animeapp.org"],iframe[title="Advertisement"],' +
-    'iframe[title="广告"]{display:none!important}';
+    'iframe[src*="animeapp.org"]{display:none!important}';
   (document.head || document.documentElement).appendChild(style);
 
   // 向上爬到「不含正常图集/照片的最高层容器」整块移除，不越过 body/main
   var kill = function (e) {
-    if (e.querySelector && e.querySelector("video")) return;
     var el = e;
     for (var i = 0; i < 8; i++) {
       var p = el.parentElement;
       if (!p || p === document.body || p.tagName === "MAIN") break;
       if (
         p.querySelector(
-          'a[href*="/album/"],img[src*="/pic/"],video'
+          'a[href*="/album/"],img[src*="/pic/"]'
         )
       )
         break;
@@ -119,7 +117,6 @@
       if (el.getAttribute && el.getAttribute("role") === "complementary")
         break;
     }
-    if (el.querySelector && el.querySelector("video")) return;
     if (el !== document.body && el.tagName !== "MAIN") el.remove();
   };
 
@@ -158,43 +155,6 @@
     document.querySelectorAll(
       'script[src*="pemsrv.com"],script[src*="magsrv.com"],iframe[src*="pemsrv.com"],iframe[src*="magsrv.com"]'
     ).forEach(function (e) { e.remove(); });
-    // 视频暂停广告遮罩（2026-12-19 实测）：暂停后播放器中央出现图片广告
-    // （素材图 bkcdn.net，alt="Image"），右上角视觉 × 无 role/aria-label；
-    // 广告被网络层拦截时框内文案为「广告加载失败」。处理：先找 × 并模拟点击
-    // （站点正常恢复播放器），找不到才只移除广告图及其直接父级，
-    // 绝不向上爬删容器（会带走播放控件、无法续播）。
-    // 暂停广告遮罩：直接删除遮罩结构（用户要求不用模拟点击）。
-    // 遮罩根节点向上爬到不含 video/进度条的最高层为止——实测遮罩与
-    // 播放控件是平级兄弟，爬到含控件层就停，删框不带走控件；
-    // 删完给 video 恢复原生控件，确保能续播。
-    var removeOverlay = function (anchor) {
-      var el = anchor;
-      for (var i = 0; i < 8; i++) {
-        var par = el.parentElement;
-        if (!par || par === document.body || par.tagName === "MAIN") break;
-        if (par.querySelector('video,input[type="range"]')) break;
-        el = par;
-      }
-      if (!el.querySelector("video")) el.remove();
-      document.querySelectorAll("video").forEach(function (v) {
-        v.controls = true;
-      });
-    };
-    document
-      .querySelectorAll('iframe[title="Advertisement"],iframe[title="广告"]')
-      .forEach(function (e) {
-        e.remove();
-      });
-    document.querySelectorAll('img[src*="bkcdn.net"]').forEach(removeOverlay);
-    document.querySelectorAll("span,div,p").forEach(function (e) {
-      var tx = e.textContent.trim();
-      if (
-        (tx === "广告加载失败" || tx.indexOf("正在加载广告") >= 0) &&
-        !e.querySelector("video")
-      ) {
-        removeOverlay(e);
-      }
-    });
     // 角标元素：任意标签，自身文本恰为「广告/推广」
     document
       .querySelectorAll("span,div,p,a,button,small,em,i,b,strong,label")
@@ -216,15 +176,12 @@
       timer = null;
       clean();
     }, 200);
-  }).observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    // 暂停遮罩可能是预渲染好、暂停时只改 style/class 显示出来，
-    // 只监听 childList 会漏掉，必须监听属性变化
-    attributes: true,
-    attributeFilter: ["style", "class"],
-  });
+  }).observe(document.documentElement, { childList: true, subtree: true });
 
-  // 持续复查兜底：暂停遮罩随时可能出现，不能只查前 60 秒
-  setInterval(clean, 1000);
+  // 异步注入/轮换兜底：前 60 秒每 2 秒复查一次
+  var n = 0;
+  var iv = setInterval(function () {
+    clean();
+    if (++n >= 30) clearInterval(iv);
+  }, 2000);
 })();
